@@ -7,7 +7,7 @@ import re
 import shlex
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import pod_scripts as S
 from . import registry
@@ -57,6 +57,7 @@ class Candidate:
     vram: int
     price: float
     availability: str
+    datacenters: list[str] = field(default_factory=list)  # wo die Karte gerade frei ist
 
 
 def gpu_candidates(api: RunPod, wanted: list[str], min_vram: int, cloud: str) -> list[Candidate]:
@@ -74,7 +75,8 @@ def gpu_candidates(api: RunPod, wanted: list[str], min_vram: int, cloud: str) ->
         if avail == "NONE":
             continue
         price = (g.get("price") or {}).get("community" if cloud == "COMMUNITY" else "secure") or 0
-        out.append(Candidate(g["id"], g.get("name", g["id"]), g.get("memory", 0), price, avail))
+        dcs = [d["id"] for d in g.get("dataCenters") or [] if (d.get("availability") or "NONE") != "NONE"]
+        out.append(Candidate(g["id"], g.get("name", g["id"]), g.get("memory", 0), price, avail, dcs))
     return out
 
 
@@ -127,6 +129,9 @@ class Pods:
         image: fertiges Image statt env.image (env.docker), registry_id: Zugangsdaten bei RunPod dafuer."""
         cloud = env.cloud or self.cfg.cloud
         wanted = gpu_override or env.gpus or self.cfg.gpus
+        regions = env.regions or self.cfg.regions
+        only = env.region_only if env.region_only is not None else self.cfg.region_only
+        preferred = set(self.api.datacenters(regions)) if regions else set()
         key = self.cfg.ssh_key
         if not key:
             raise ConfigError(
@@ -154,7 +159,7 @@ class Pods:
             body["registry"] = registry_id
         deadline = time.time() + wait_minutes * 60
         while True:
-            pod = self._try_create(body, env, wanted, cloud)
+            pod = self._try_create(body, env, wanted, cloud, preferred, regions, only)
             if pod:
                 return pod
             if time.time() >= deadline:
@@ -167,15 +172,46 @@ class Pods:
             say(f"keine GPU frei, versuche in 30 s nochmals (noch etwa {left} min)")
             time.sleep(30)
 
-    def _try_create(self, body: dict, env: EnvSpec, wanted: list[str], cloud: str) -> dict | None:
-        for c in gpu_candidates(self.api, wanted, env.min_vram, cloud):
+    def _try_create(
+        self,
+        body: dict,
+        env: EnvSpec,
+        wanted: list[str],
+        cloud: str,
+        preferred: set[str] | None = None,
+        regions: list[str] | None = None,
+        only: bool = False,
+    ) -> dict | None:
+        """Mit Regionen: zuerst jede Karte in den Rechenzentren dieser Regionen, in denen sie frei ist,
+        danach (ausser region_only) jede Karte irgendwo."""
+        cands = gpu_candidates(self.api, wanted, env.min_vram, cloud)
+        tries: list[tuple[Candidate, list[str]]] = []
+        if regions:
+            tries += [
+                (c, dcs) for c in cands if (dcs := [d for d in c.datacenters if d in (preferred or set())])
+            ]
+            if not tries:
+                say(f"keine der GPUs ist in {', '.join(regions)} frei")
+            if not only:
+                tries += [(c, []) for c in cands]
+        else:
+            tries = [(c, []) for c in cands]
+        for c, dcs in tries:
             gpu: dict = {"id": c.gpu, "count": 1}
             if env.cuda:
                 gpu["minCudaVersion"] = env.cuda
-            say(f"versuche {c.name} ({c.vram} GB, ${c.price:.2f}/h, Verfuegbarkeit {c.availability})")
+            where = f" in {', '.join(dcs)}" if dcs else (" irgendwo" if regions else "")
+            say(f"versuche {c.name}{where} ({c.vram} GB, ${c.price:.2f}/h, Verfuegbarkeit {c.availability})")
+            req = {**body, "gpu": gpu}
+            if dcs:
+                req["dataCenterIds"] = dcs
             try:
-                pod = self.api.create_pod({**body, "gpu": gpu})
-                say(f"Pod {pod['id']} angelegt: {c.name}, ${pod.get('cost', c.price):.2f}/h")
+                pod = self.api.create_pod(req)
+                dc = pod.get("dataCenterId")
+                say(
+                    f"Pod {pod['id']} angelegt: {c.name}, ${pod.get('cost', c.price):.2f}/h"
+                    + (f", Rechenzentrum {dc}" if dc else "")
+                )
                 return pod
             except ApiError as e:
                 # 400: Karte gerade weg, 403/404: kein Zugriff. Naechste versuchen. 402 (Guthaben) nicht.

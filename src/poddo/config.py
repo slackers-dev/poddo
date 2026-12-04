@@ -68,6 +68,10 @@ class GlobalConfig:
     volume: str = "poddo"  # Name des Global Volume, "" = ohne Volume
     cloud: str = "SECURE"
     gpus: list[str] = field(default_factory=lambda: list(DEFAULT_GPUS))
+    # Regionen der Rechenzentren, die zuerst versucht werden (z. B. ["EUROPE"]); leer = egal wo
+    regions: list[str] = field(default_factory=list)
+    # true: nur in diesen Regionen, sonst danach ueberall
+    region_only: bool = False
     idle_minutes: int = 20
     wait_minutes: float = 10  # so lange auf eine freie GPU warten
     registry_user: str = ""  # Benutzer fuer die Registry der Images (z. B. GitHub-Name bei ghcr.io)
@@ -91,6 +95,8 @@ class GlobalConfig:
             "volume",
             "cloud",
             "gpus",
+            "regions",
+            "region_only",
             "idle_minutes",
             "wait_minutes",
             "max_hours",
@@ -207,6 +213,8 @@ class EnvSpec:
     disk: int = 50
     cloud: str = ""
     cuda: str = ""  # niedrigste CUDA-Version des Hosts, z. B. "12.1"
+    regions: list[str] = field(default_factory=list)  # leer = wie in der globalen Konfig
+    region_only: bool | None = None
     idle_minutes: int | None = None
     max_hours: float | None = None
     vars: dict[str, str] = field(default_factory=dict)
@@ -266,6 +274,8 @@ class Project:
                 disk=int(e.get("disk", 50)),
                 cloud=str(e.get("cloud", "")),
                 cuda=str(e.get("cuda", "")),
+                regions=[str(r).upper() for r in e.get("regions", [])],
+                region_only=e.get("region_only"),
                 idle_minutes=e.get("idle_minutes"),
                 max_hours=e.get("max_hours"),
                 vars={k: str(v) for k, v in (e.get("vars") or {}).items()},

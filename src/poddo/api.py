@@ -138,6 +138,11 @@ class RunPod:
             q["cloud"] = cloud
         return self.request("GET", "/v2/catalog/gpus", query=q).get("gpus", [])
 
+    def datacenters(self, regions: list[str]) -> list[str]:
+        """IDs der Rechenzentren in diesen Regionen (z. B. EUROPE, NORTH_AMERICA)."""
+        r = self.request("GET", "/v2/catalog/datacenters", query={"regions": regions})
+        return [d["id"] for d in r.get("dataCenters", [])]
+
     def global_volumes(self) -> list[dict]:
         return self._list("/v2/global-volumes", "globalVolumes")
 

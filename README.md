@@ -102,6 +102,8 @@ ssh_key = "~/.ssh/id_runpod"
 volume = "poddo"            # Name des Global Volume, "" = ohne (dann läuft setup auf jedem Pod)
 cloud = "SECURE"            # oder "COMMUNITY" (günstiger, nicht jede Maschine hat eine öffentliche IP)
 gpus = ["NVIDIA RTX A4500", "NVIDIA RTX A4000", "NVIDIA A40"]   # Reihenfolge = Vorliebe
+regions = ["EUROPE"]    # zuerst Rechenzentren in Europa (auch NORTH_AMERICA, ASIA ...), sonst überall
+region_only = false     # true: nur dort, nie ausweichen
 idle_minutes = 20
 wait_minutes = 10           # ist keine GPU frei: so lange alle 30 s nochmals versuchen
 max_hours = 6
@@ -123,6 +125,7 @@ min_vram = 8                # GB, filtert die GPU-Liste
 cuda = "12.1"               # niedrigste CUDA-Version des Hosts (optional)
 disk = 80                   # GB Container-Disk
 gpus = ["NVIDIA RTX A4500", "NVIDIA A40"]   # optional, sonst die globale Liste
+regions = ["EUROPE"]                        # optional, sonst die globale Einstellung
 boot = "apt-get update -qq && apt-get install -y -qq ffmpeg libgl1"   # bei jedem Pod-Start
 setup_file = "scripts/poddo/setup-lhm.sh"  # einmal, Ergebnis in $PODDO_ENV wird gesichert
 vars = { PYTHONUNBUFFERED = "1" }           # Umgebungsvariablen auf dem Pod
