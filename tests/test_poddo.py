@@ -184,6 +184,51 @@ def test_create_falls_back_to_next_gpu(tmp_path):
     assert b["ports"] == ["22/tcp"] and b["name"] == pod_name(p.name, "main")
 
 
+def test_create_prefers_region(tmp_path):
+    key = tmp_path / "id_test"
+    key.write_text("privat")
+    (tmp_path / "id_test.pub").write_text("ssh-ed25519 AAAA test")
+    gpus = json.loads(json.dumps(GPUS))
+    gpus["gpus"][0]["dataCenters"] = [{"id": "US-TX-3", "availability": "LOW"}]  # A4500 nur in den USA
+    gpus["gpus"][2]["dataCenters"] = [
+        {"id": "EU-RO-1", "availability": "HIGH"},
+        {"id": "EU-SE-1", "availability": "NONE"},
+        {"id": "US-IL-1", "availability": "HIGH"},
+    ]
+    pod = {"id": "p1", "name": "x", "status": "PROVISIONING", "cost": 0.59, "dataCenterId": "EU-RO-1"}
+    rules = {
+        ("GET", "/v2/catalog/gpus"): [(200, gpus)],
+        ("GET", "/v2/catalog/datacenters"): [(200, {"dataCenters": [{"id": "EU-RO-1"}, {"id": "EU-SE-1"}]})],
+        ("GET", "/v2/global-volumes"): [(200, {"globalVolumes": [], "pagination": {"hasNextPage": False}})],
+        ("POST", "/v2/pods"): [(201, pod)],
+    }
+    cfg = GlobalConfig(ssh_key=key, volume="", gpus=["NVIDIA RTX A4500", "NVIDIA A40"], regions=["EUROPE"])
+    p = project(tmp_path)
+    fake = FakeApi(rules)
+    Pods(RunPod("k", transport=fake), cfg, p).create(p.envs["main"])
+    posts = [c[2] for c in fake.calls if c[0] == "POST"]
+    # A40 in Europa vor der A4500 in den USA, nur wo sie frei ist
+    assert posts[0]["gpu"]["id"] == "NVIDIA A40" and posts[0]["dataCenterIds"] == ["EU-RO-1"]
+
+    # In Europa voll: danach irgendwo, in der Reihenfolge der Liste
+    rules[("POST", "/v2/pods")] = [(400, {"title": "Bad Request", "detail": "no capacity"}), (201, pod)]
+    fake = FakeApi(rules)
+    Pods(RunPod("k", transport=fake), cfg, p).create(p.envs["main"])
+    posts = [c[2] for c in fake.calls if c[0] == "POST"]
+    assert [(b["gpu"]["id"], b.get("dataCenterIds")) for b in posts] == [
+        ("NVIDIA A40", ["EU-RO-1"]),
+        ("NVIDIA RTX A4500", None),
+    ]
+
+    # region_only: nicht ausweichen
+    cfg.region_only = True
+    rules[("POST", "/v2/pods")] = [(400, {"title": "Bad Request", "detail": "no capacity"})]
+    fake = FakeApi(rules)
+    with pytest.raises(ConfigError, match="Keine der GPUs"):
+        Pods(RunPod("k", transport=fake), cfg, p).create(p.envs["main"])
+    assert len([c for c in fake.calls if c[0] == "POST"]) == 1
+
+
 def test_create_stops_on_balance(tmp_path):
     key = tmp_path / "k"
     key.write_text("")
